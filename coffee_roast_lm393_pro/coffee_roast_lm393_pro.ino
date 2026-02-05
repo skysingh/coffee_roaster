@@ -34,6 +34,9 @@
 #include <M5StickCPlus.h>
 #include <arduinoFFT.h>
 
+// Double buffering sprite to eliminate flicker
+TFT_eSprite canvas = TFT_eSprite(&M5.Lcd);
+
 // ==================== PIN CONFIGURATION ====================
 #define MIC_ANALOG_PIN      33      // Grove Yellow - Analog audio
 #define MIC_DIGITAL_PIN     32      // Grove White - Digital trigger
@@ -58,9 +61,9 @@ ArduinoFFT<double> FFT = ArduinoFFT<double>(vReal, vImag, SAMPLES, SAMPLING_FREQ
 #define SECOND_CRACK_HIGH   3500
 
 // ==================== DETECTION THRESHOLDS ====================
-#define AMPLITUDE_THRESHOLD     200     // Minimum amplitude to consider
-#define FIRST_CRACK_THRESHOLD   150     // Energy threshold for first crack band
-#define SECOND_CRACK_THRESHOLD  100     // Energy threshold for second crack band
+#define AMPLITUDE_THRESHOLD     500     // Minimum amplitude to consider (raised to filter ambient noise)
+#define FIRST_CRACK_THRESHOLD   300     // Energy threshold for first crack band
+#define SECOND_CRACK_THRESHOLD  200     // Energy threshold for second crack band
 #define SILENCE_TIMEOUT         15000   // 15 sec silence = crack ended (backup)
 #define CRACK_START_COUNT       3       // Events needed to confirm crack
 
@@ -125,7 +128,7 @@ int totalFirstCrackPops = 0;
 int totalSecondCrackPops = 0;
 
 // Display
-int displayMode = 0;    // 0=spectrum, 1=stats
+int displayMode = 0;    // 0=spectrum, 1=stats, 2=calibration
 
 // Overlay state
 bool showCrackStartOverlay = false;
@@ -148,6 +151,10 @@ void setup() {
     M5.begin();
     M5.Lcd.setRotation(1);
     M5.Lcd.fillScreen(BLACK);
+
+    // Create sprite for double buffering (eliminates flicker)
+    canvas.createSprite(SCREEN_WIDTH, SCREEN_HEIGHT);
+    canvas.setTextWrap(false);
     
     // Setup pins
     pinMode(MIC_ANALOG_PIN, INPUT);
@@ -462,47 +469,51 @@ void playAlert(int type) {
 
 // Full-screen overlay for first crack start
 void drawCrackStartOverlay() {
-    M5.Lcd.fillScreen(YELLOW);
-    M5.Lcd.setTextColor(BLACK);
-    M5.Lcd.setTextSize(3);
+    canvas.fillSprite(YELLOW);
+    canvas.setTextColor(BLACK);
+    canvas.setTextSize(3);
 
     // Center "1ST CRACK!" text
     int textWidth = 11 * 18;  // Approximate width for text size 3
     int x = (SCREEN_WIDTH - textWidth) / 2;
     int y = (SCREEN_HEIGHT - 24) / 2;  // Text size 3 is ~24 pixels high
 
-    M5.Lcd.setCursor(x, y);
-    M5.Lcd.print("1ST CRACK!");
+    canvas.setCursor(x, y);
+    canvas.print("1ST CRACK!");
 
     // Show current crack count below
-    M5.Lcd.setTextSize(2);
-    M5.Lcd.setCursor((SCREEN_WIDTH - 100) / 2, y + 35);
-    M5.Lcd.printf("Count: %d", totalFirstCrackPops);
+    canvas.setTextSize(2);
+    canvas.setCursor((SCREEN_WIDTH - 100) / 2, y + 35);
+    canvas.printf("Count: %d", totalFirstCrackPops);
+
+    canvas.pushSprite(0, 0);
 }
 
 // Full-screen overlay for first crack end
 void drawCrackEndOverlay() {
-    M5.Lcd.fillScreen(RED);
-    M5.Lcd.setTextColor(WHITE);
-    M5.Lcd.setTextSize(2);
+    canvas.fillSprite(RED);
+    canvas.setTextColor(WHITE);
+    canvas.setTextSize(2);
 
     // "1ST CRACK ENDED!" centered
     int y = 30;
-    M5.Lcd.setCursor(20, y);
-    M5.Lcd.print("1ST CRACK ENDED!");
+    canvas.setCursor(20, y);
+    canvas.print("1ST CRACK ENDED!");
 
     // Total crack count
     y += 35;
-    M5.Lcd.setCursor(50, y);
-    M5.Lcd.printf("Total: %d cracks", totalFirstCrackPops);
+    canvas.setCursor(50, y);
+    canvas.printf("Total: %d cracks", totalFirstCrackPops);
 
     // Duration of first crack
     y += 30;
     if (firstCrackDuration > 0) {
         unsigned long secs = firstCrackDuration / 1000;
-        M5.Lcd.setCursor(45, y);
-        M5.Lcd.printf("Duration: %d:%02d", secs / 60, secs % 60);
+        canvas.setCursor(45, y);
+        canvas.printf("Duration: %d:%02d", secs / 60, secs % 60);
     }
+
+    canvas.pushSprite(0, 0);
 }
 
 // Rate display replacing the dual graph
@@ -527,34 +538,34 @@ void drawRateDisplay() {
     }
 
     // Large crack count display
-    M5.Lcd.setTextSize(2);
+    canvas.setTextSize(2);
     uint16_t countColor = (currentState == STATE_FIRST_CRACK || currentState == STATE_ROLLING) ? YELLOW : WHITE;
-    M5.Lcd.setTextColor(countColor);
-    M5.Lcd.setCursor(5, yBase);
-    M5.Lcd.printf("CRACKS:%d", totalFirstCrackPops);
+    canvas.setTextColor(countColor);
+    canvas.setCursor(5, yBase);
+    canvas.printf("CRACKS:%d", totalFirstCrackPops);
 
     // Current rate
-    M5.Lcd.setTextColor(CYAN);
-    M5.Lcd.setCursor(140, yBase);
-    M5.Lcd.printf("R:%d/5s", fcRate);
+    canvas.setTextColor(CYAN);
+    canvas.setCursor(140, yBase);
+    canvas.printf("R:%d/5s", fcRate);
 
     // Second line: Peak rate and trend
-    M5.Lcd.setTextSize(1);
-    M5.Lcd.setCursor(5, yBase + 20);
-    M5.Lcd.setTextColor(ORANGE);
-    M5.Lcd.printf("Peak:%d/5s", peakFirstCrackRate);
+    canvas.setTextSize(1);
+    canvas.setCursor(5, yBase + 20);
+    canvas.setTextColor(ORANGE);
+    canvas.printf("Peak:%d/5s", peakFirstCrackRate);
 
     // Trend indicator
-    M5.Lcd.setCursor(90, yBase + 20);
-    M5.Lcd.setTextColor(trendColor);
-    M5.Lcd.printf("%c %s", trendChar,
+    canvas.setCursor(90, yBase + 20);
+    canvas.setTextColor(trendColor);
+    canvas.printf("%c %s", trendChar,
                   trendChar == '^' ? "rising" :
                   trendChar == 'v' ? "falling" : "stable");
 
     // Alarm status
-    M5.Lcd.setCursor(160, yBase + 20);
-    M5.Lcd.setTextColor(alarmActive ? RED : DARKGREY);
-    M5.Lcd.printf("G%d:%s", ALARM_OUTPUT_PIN, alarmActive ? "HI" : "LO");
+    canvas.setCursor(160, yBase + 20);
+    canvas.setTextColor(alarmActive ? RED : DARKGREY);
+    canvas.printf("G%d:%s", ALARM_OUTPUT_PIN, alarmActive ? "HI" : "LO");
 }
 
 void drawDisplay() {
@@ -568,26 +579,26 @@ void drawDisplay() {
         return;
     }
 
-    M5.Lcd.fillScreen(BLACK);
+    canvas.fillSprite(BLACK);
 
     // Large elapsed time at top-left (text size 2)
-    M5.Lcd.setTextSize(2);
-    M5.Lcd.setTextColor(CYAN);
-    M5.Lcd.setCursor(5, 5);
+    canvas.setTextSize(2);
+    canvas.setTextColor(CYAN);
+    canvas.setCursor(5, 5);
     if (roastStartTime > 0) {
         unsigned long secs = (millis() - roastStartTime) / 1000;
-        M5.Lcd.printf("%02d:%02d", secs / 60, secs % 60);
+        canvas.printf("%02d:%02d", secs / 60, secs % 60);
     } else {
-        M5.Lcd.print("--:--");
+        canvas.print("--:--");
     }
 
     // Alarm banner
     if (alarmActive) {
-        M5.Lcd.fillRect(70, 0, SCREEN_WIDTH - 70, 22, RED);
-        M5.Lcd.setTextSize(1);
-        M5.Lcd.setTextColor(WHITE);
-        M5.Lcd.setCursor(80, 6);
-        M5.Lcd.print("!! 1ST CRACK ENDED !!");
+        canvas.fillRect(70, 0, SCREEN_WIDTH - 70, 22, RED);
+        canvas.setTextSize(1);
+        canvas.setTextColor(WHITE);
+        canvas.setCursor(80, 6);
+        canvas.print("!! 1ST CRACK ENDED !!");
     } else {
         drawStateIndicator();
     }
@@ -595,15 +606,20 @@ void drawDisplay() {
     if (displayMode == 0) {
         drawSpectrum();
         drawRateDisplay();
-    } else {
+    } else if (displayMode == 1) {
         drawStats();
+    } else {
+        drawCalibration();
     }
 
     // Bottom bar
-    M5.Lcd.setTextSize(1);
-    M5.Lcd.setCursor(5, SCREEN_HEIGHT - 10);
-    M5.Lcd.setTextColor(DARKGREY);
-    M5.Lcd.print("A:Start/Reset  B:Mode");
+    canvas.setTextSize(1);
+    canvas.setCursor(5, SCREEN_HEIGHT - 10);
+    canvas.setTextColor(DARKGREY);
+    canvas.print("A:Start/Reset  B:Mode");
+
+    // Push the entire frame at once (eliminates flicker)
+    canvas.pushSprite(0, 0);
 }
 
 void drawStateIndicator() {
@@ -622,11 +638,11 @@ void drawStateIndicator() {
     }
 
     // Positioned to the right of elapsed time
-    M5.Lcd.fillRoundRect(70, 3, 78, 17, 3, color);
-    M5.Lcd.setTextSize(1);
-    M5.Lcd.setTextColor(BLACK);
-    M5.Lcd.setCursor(76, 7);
-    M5.Lcd.print(text);
+    canvas.fillRoundRect(70, 3, 78, 17, 3, color);
+    canvas.setTextSize(1);
+    canvas.setTextColor(BLACK);
+    canvas.setCursor(76, 7);
+    canvas.print(text);
 }
 
 void drawSpectrum() {
@@ -645,7 +661,7 @@ void drawSpectrum() {
     int bracketX2 = xStart + (fcHighBand + 1) * barWidth;
 
     // Draw bracket/box around first crack frequency range
-    M5.Lcd.drawRect(bracketX1 - 1, yBase - specHeight - 2, bracketX2 - bracketX1 + 2, specHeight + 4, YELLOW);
+    canvas.drawRect(bracketX1 - 1, yBase - specHeight - 2, bracketX2 - bracketX1 + 2, specHeight + 4, YELLOW);
 
     // Find max for scaling
     double maxVal = 1;
@@ -673,100 +689,161 @@ void drawSpectrum() {
 
         // Draw bar
         if (barHeight > 0) {
-            M5.Lcd.fillRect(x, yBase - barHeight, barWidth - 1, barHeight, color);
+            canvas.fillRect(x, yBase - barHeight, barWidth - 1, barHeight, color);
         }
 
         // Draw peak marker
         if (peakHeight > 0) {
-            M5.Lcd.drawLine(x, yBase - peakHeight, x + barWidth - 2, yBase - peakHeight, WHITE);
+            canvas.drawLine(x, yBase - peakHeight, x + barWidth - 2, yBase - peakHeight, WHITE);
         }
     }
 
     // Label for first crack bracket
-    M5.Lcd.setTextSize(1);
-    M5.Lcd.setTextColor(YELLOW);
-    M5.Lcd.setCursor(bracketX1, yBase + 5);
-    M5.Lcd.print("[1st Crack]");
+    canvas.setTextSize(1);
+    canvas.setTextColor(YELLOW);
+    canvas.setCursor(bracketX1, yBase + 5);
+    canvas.print("[1st Crack]");
 
     // Hz scale at bottom
-    M5.Lcd.setTextColor(DARKGREY);
-    M5.Lcd.setCursor(xStart, yBase + 15);
-    M5.Lcd.print("0");
-    M5.Lcd.setCursor(xStart + (SCREEN_WIDTH - 20) / 2 - 10, yBase + 15);
-    M5.Lcd.print("2kHz");
-    M5.Lcd.setCursor(SCREEN_WIDTH - 30, yBase + 15);
-    M5.Lcd.print("4kHz");
+    canvas.setTextColor(DARKGREY);
+    canvas.setCursor(xStart, yBase + 15);
+    canvas.print("0");
+    canvas.setCursor(xStart + (SCREEN_WIDTH - 20) / 2 - 10, yBase + 15);
+    canvas.print("2kHz");
+    canvas.setCursor(SCREEN_WIDTH - 30, yBase + 15);
+    canvas.print("4kHz");
 }
 
 void drawStats() {
-    M5.Lcd.setTextSize(1);
+    canvas.setTextSize(1);
     int y = 22;
     int lineH = 14;
-    
+
     // Elapsed
-    M5.Lcd.setCursor(10, y);
-    M5.Lcd.setTextColor(CYAN);
-    M5.Lcd.print("Elapsed: ");
-    M5.Lcd.setTextColor(WHITE);
+    canvas.setCursor(10, y);
+    canvas.setTextColor(CYAN);
+    canvas.print("Elapsed: ");
+    canvas.setTextColor(WHITE);
     if (roastStartTime > 0) {
         unsigned long secs = (millis() - roastStartTime) / 1000;
-        M5.Lcd.printf("%02d:%02d", secs / 60, secs % 60);
+        canvas.printf("%02d:%02d", secs / 60, secs % 60);
     } else {
-        M5.Lcd.print("--:--");
+        canvas.print("--:--");
     }
     y += lineH;
-    
+
     // First crack
-    M5.Lcd.setCursor(10, y);
-    M5.Lcd.setTextColor(YELLOW);
-    M5.Lcd.print("1st Crack: ");
-    M5.Lcd.setTextColor(WHITE);
+    canvas.setCursor(10, y);
+    canvas.setTextColor(YELLOW);
+    canvas.print("1st Crack: ");
+    canvas.setTextColor(WHITE);
     if (firstCrackTime > 0) {
         unsigned long secs = (firstCrackTime - roastStartTime) / 1000;
-        M5.Lcd.printf("%02d:%02d (pk:%d, tot:%d)", secs / 60, secs % 60, 
+        canvas.printf("%02d:%02d (pk:%d, tot:%d)", secs / 60, secs % 60,
                       peakFirstCrackRate, totalFirstCrackPops);
     } else {
-        M5.Lcd.print("--:--");
+        canvas.print("--:--");
     }
     y += lineH;
-    
+
     // Crack ended
-    M5.Lcd.setCursor(10, y);
-    M5.Lcd.setTextColor(ORANGE);
-    M5.Lcd.print("1st End: ");
-    M5.Lcd.setTextColor(WHITE);
+    canvas.setCursor(10, y);
+    canvas.setTextColor(ORANGE);
+    canvas.print("1st End: ");
+    canvas.setTextColor(WHITE);
     if (crackEndedTime > 0) {
         unsigned long secs = (crackEndedTime - roastStartTime) / 1000;
-        M5.Lcd.printf("%02d:%02d", secs / 60, secs % 60);
+        canvas.printf("%02d:%02d", secs / 60, secs % 60);
     } else {
-        M5.Lcd.print("--:--");
+        canvas.print("--:--");
     }
     y += lineH;
-    
+
     // Second crack
-    M5.Lcd.setCursor(10, y);
-    M5.Lcd.setTextColor(RED);
-    M5.Lcd.print("2nd Crack: ");
-    M5.Lcd.setTextColor(WHITE);
+    canvas.setCursor(10, y);
+    canvas.setTextColor(RED);
+    canvas.print("2nd Crack: ");
+    canvas.setTextColor(WHITE);
     if (secondCrackTime > 0) {
         unsigned long secs = (secondCrackTime - roastStartTime) / 1000;
-        M5.Lcd.printf("%02d:%02d (pk:%d, tot:%d)", secs / 60, secs % 60,
+        canvas.printf("%02d:%02d (pk:%d, tot:%d)", secs / 60, secs % 60,
                       peakSecondCrackRate, totalSecondCrackPops);
     } else {
-        M5.Lcd.print("--:--");
+        canvas.print("--:--");
     }
     y += lineH;
-    
+
     // Current energy readings
-    M5.Lcd.setCursor(10, y);
-    M5.Lcd.setTextColor(GREEN);
-    M5.Lcd.printf("Amp:%d FC:%.0f SC:%.0f", currentAmplitude, firstCrackEnergy, secondCrackEnergy);
+    canvas.setCursor(10, y);
+    canvas.setTextColor(GREEN);
+    canvas.printf("Amp:%d FC:%.0f SC:%.0f", currentAmplitude, firstCrackEnergy, secondCrackEnergy);
     y += lineH;
-    
+
     // Alarm status
-    M5.Lcd.setCursor(10, y);
-    M5.Lcd.setTextColor(alarmActive ? RED : DARKGREY);
-    M5.Lcd.printf("Alarm GPIO%d: %s", ALARM_OUTPUT_PIN, alarmActive ? "ACTIVE!" : "off");
+    canvas.setCursor(10, y);
+    canvas.setTextColor(alarmActive ? RED : DARKGREY);
+    canvas.printf("Alarm GPIO%d: %s", ALARM_OUTPUT_PIN, alarmActive ? "ACTIVE!" : "off");
+}
+
+// Calibration mode - shows live levels for adjusting mic pot
+void drawCalibration() {
+    static int maxAmp = 0;
+    static double maxFC = 0;
+    static unsigned long lastReset = 0;
+
+    // Reset max values every 5 seconds
+    if (millis() - lastReset > 5000) {
+        maxAmp = 0;
+        maxFC = 0;
+        lastReset = millis();
+    }
+
+    // Track peaks
+    if (currentAmplitude > maxAmp) maxAmp = currentAmplitude;
+    if (firstCrackEnergy > maxFC) maxFC = firstCrackEnergy;
+
+    canvas.setTextSize(2);
+    canvas.setTextColor(CYAN);
+    canvas.setCursor(10, 25);
+    canvas.print("CALIBRATION");
+
+    canvas.setTextSize(1);
+    canvas.setTextColor(WHITE);
+    canvas.setCursor(10, 50);
+    canvas.print("Adjust pot until quiet room shows:");
+    canvas.setCursor(10, 62);
+    canvas.print("Amp < 300, FC Energy < 200");
+
+    // Current amplitude with bar
+    int y = 80;
+    canvas.setCursor(10, y);
+    canvas.setTextColor(currentAmplitude > AMPLITUDE_THRESHOLD ? RED : GREEN);
+    canvas.printf("Amp: %4d (max:%4d)", currentAmplitude, maxAmp);
+
+    // Draw bar for amplitude (scale 0-1000)
+    int barWidth = map(constrain(currentAmplitude, 0, 1000), 0, 1000, 0, 100);
+    canvas.fillRect(140, y, barWidth, 8, currentAmplitude > AMPLITUDE_THRESHOLD ? RED : GREEN);
+    canvas.drawRect(140, y, 100, 8, WHITE);
+    // Threshold marker
+    int threshX = 140 + map(AMPLITUDE_THRESHOLD, 0, 1000, 0, 100);
+    canvas.drawLine(threshX, y - 2, threshX, y + 10, YELLOW);
+
+    // First crack energy with bar
+    y += 18;
+    canvas.setCursor(10, y);
+    canvas.setTextColor(firstCrackEnergy > FIRST_CRACK_THRESHOLD ? RED : GREEN);
+    canvas.printf("FC:  %4.0f (max:%4.0f)", firstCrackEnergy, maxFC);
+
+    barWidth = map(constrain((int)firstCrackEnergy, 0, 600), 0, 600, 0, 100);
+    canvas.fillRect(140, y, barWidth, 8, firstCrackEnergy > FIRST_CRACK_THRESHOLD ? RED : GREEN);
+    canvas.drawRect(140, y, 100, 8, WHITE);
+    threshX = 140 + map(FIRST_CRACK_THRESHOLD, 0, 600, 0, 100);
+    canvas.drawLine(threshX, y - 2, threshX, y + 10, YELLOW);
+
+    // Instructions
+    canvas.setTextColor(DARKGREY);
+    canvas.setCursor(10, 118);
+    canvas.print("Yellow line = threshold. Stay GREEN.");
 }
 
 // ==================== BUTTONS ====================
@@ -782,7 +859,7 @@ void handleButtons() {
     }
     
     if (M5.BtnB.wasPressed()) {
-        displayMode = (displayMode + 1) % 2;
+        displayMode = (displayMode + 1) % 3;  // 0=spectrum, 1=stats, 2=calibration
     }
 }
 
@@ -853,12 +930,14 @@ void loop() {
     // Sample and analyze with FFT
     sampleAndAnalyze();
 
-    // Detect pops by frequency
-    int popType = detectPop();
-    if (popType == 1) {
-        Serial.printf("POP: 1st crack (E:%.0f)\n", firstCrackEnergy);
-    } else if (popType == 2) {
-        Serial.printf("POP: 2nd crack (E:%.0f)\n", secondCrackEnergy);
+    // Detect pops by frequency - only when roast is active
+    if (currentState != STATE_IDLE && currentState != STATE_DONE) {
+        int popType = detectPop();
+        if (popType == 1) {
+            Serial.printf("POP: 1st crack (E:%.0f)\n", firstCrackEnergy);
+        } else if (popType == 2) {
+            Serial.printf("POP: 2nd crack (E:%.0f)\n", secondCrackEnergy);
+        }
     }
 
     // Update history window
